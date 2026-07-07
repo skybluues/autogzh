@@ -1,0 +1,11 @@
+/* Highlight overlay for the publish button, set from the content script. */
+@keyframes autogzh-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(7, 193, 96, 0.55); }
+  50% { box-shadow: 0 0 0 8px rgba(7, 193, 96, 0); }
+}
+
+/* Style applied via outline by the content script; this adds a gentle pulse
+   on any element carrying the autogzh-highlight class. */
+.autogzh-highlight {
+  animation: autogzh-pulse 1.6s ease-out 6;
+}

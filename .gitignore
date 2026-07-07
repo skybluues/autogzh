@@ -1,0 +1,28 @@
+# 依赖与构建
+node_modules/
+dist/
+*.zip
+*.crx
+.vite/
+
+# 日志
+*.log
+
+# 系统 / IDE
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+.cursor/
+
+# 环境变量与密钥（避免误传 API Key / 扩展签名私钥）
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+
+# 其他构建产物
+*.tsbuildinfo
+coverage/

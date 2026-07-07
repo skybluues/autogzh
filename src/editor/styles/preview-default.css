@@ -1,0 +1,98 @@
+/* Preview container base + image marker styles.
+   Themed element styles are injected at runtime from src/editor/lib/themes. */
+
+.preview-pane__paper {
+  min-height: 60vh;
+}
+
+/* Image marker placeholder (block + inline) */
+.gzh-img-marker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 1.2em 0;
+  padding: 18px 20px;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+  background: #fffbeb;
+  color: #92400e;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+  user-select: none;
+}
+.gzh-img-marker:hover {
+  background: #fef3c7;
+  border-color: #d97706;
+}
+.gzh-img-marker--active {
+  background: #fef3c7;
+}
+.gzh-img-marker--inline {
+  display: inline-flex;
+  padding: 4px 10px;
+  margin: 0 2px;
+  vertical-align: middle;
+}
+.gzh-img-marker__icon {
+  font-size: 18px;
+}
+.gzh-img-marker__text {
+  font-size: 13px;
+}
+
+.gzh-img-marker--loading {
+  border-style: solid;
+  border-color: #9ca3af;
+  background: #f3f4f6;
+  color: #6b7280;
+  cursor: progress;
+}
+.gzh-img-marker--error {
+  border-color: var(--danger);
+  background: #fef2f2;
+  color: #991b1b;
+}
+.gzh-img-marker--error:hover {
+  background: #fee2e2;
+  border-color: #b91c1c;
+}
+
+/* AI-generated image badge */
+.gzh-ai-img {
+  position: relative;
+  display: block;
+  margin: 16px auto;
+}
+.gzh-ai-img img {
+  max-width: 100%;
+  border-radius: 6px;
+  display: block;
+}
+.gzh-ai-img__badge {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  user-select: none;
+}
+.gzh-ai-img__regen {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.gzh-ai-img:hover .gzh-ai-img__regen {
+  opacity: 1;
+}
