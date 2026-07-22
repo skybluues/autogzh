@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useArticleStore } from '@/editor/stores/article'
 import { useSettingsStore } from '@/editor/stores/settings'
 import { getTheme } from '@/editor/lib/themes'
@@ -17,6 +17,7 @@ const digest = ref('')
 const stage = ref<PublishStage | null>(null)
 const statusMsg = ref('')
 const copied = ref(false)
+const exporting = ref(false)
 /** Cover image dataURL. Defaults to the article's first image; user can
  *  override by picking a local file. Empty string = no cover. */
 const coverDataUrl = ref('')
@@ -26,19 +27,17 @@ function deriveTitle(): string {
   return m ? m[1].trim() : ''
 }
 
-const exportedHtml = computed(() =>
-  exportHtml(article.content, {
+async function buildExportHtml(): Promise<string> {
+  return exportHtml(article.content, {
     theme: getTheme(settings.themeId),
-    markerImages: article.exportMarkerImages(),
-  }),
-)
+    aiImages: article.exportAiImages(),
+    assets: article.assets,
+  })
+}
 
-/** First article image (smallest marker index that has a generated image). */
+/** First article image for cover default. */
 function firstMarkerImage(): string | undefined {
-  const imgs = article.exportMarkerImages()
-  if (imgs.size === 0) return undefined
-  const firstIdx = Math.min(...imgs.keys())
-  return imgs.get(firstIdx)
+  return article.firstImageDataUrl()
 }
 
 function onCoverFile(e: Event): void {
@@ -83,31 +82,46 @@ const stageLabel: Record<PublishStage, string> = {
 }
 
 async function doPublish(): Promise<void> {
+  if (exporting.value) return
+  exporting.value = true
   stage.value = 'navigating'
   statusMsg.value = ''
   article.setMeta({ title: title.value, author: author.value, digest: digest.value })
-  const payload = {
-    title: title.value,
-    author: author.value,
-    digest: digest.value,
-    html: exportedHtml.value,
-    coverDataUrl: coverDataUrl.value || undefined,
-  }
-  chrome.runtime?.sendMessage?.({ type: 'publish-start', payload } satisfies MessageType, (resp) => {
-    if (!resp?.ok) {
-      stage.value = 'error'
-      statusMsg.value = resp?.error ?? '无法启动发布流程'
+  try {
+    const html = await buildExportHtml()
+    const payload = {
+      title: title.value,
+      author: author.value,
+      digest: digest.value,
+      html,
+      coverDataUrl: coverDataUrl.value || undefined,
     }
-  })
+    chrome.runtime?.sendMessage?.({ type: 'publish-start', payload } satisfies MessageType, (resp) => {
+      if (!resp?.ok) {
+        stage.value = 'error'
+        statusMsg.value = resp?.error ?? '无法启动发布流程'
+      }
+    })
+  } catch (e) {
+    stage.value = 'error'
+    statusMsg.value = e instanceof Error ? e.message : '导出 HTML 失败'
+  } finally {
+    exporting.value = false
+  }
 }
 
 async function copyHtml(): Promise<void> {
+  if (exporting.value) return
+  exporting.value = true
   try {
-    await navigator.clipboard.writeText(exportedHtml.value)
+    const html = await buildExportHtml()
+    await navigator.clipboard.writeText(html)
     copied.value = true
     setTimeout(() => (copied.value = false), 2000)
   } catch {
     statusMsg.value = '复制失败，请手动选择并复制。'
+  } finally {
+    exporting.value = false
   }
 }
 </script>
@@ -151,11 +165,13 @@ async function copyHtml(): Promise<void> {
       </div>
 
       <div class="actions">
-        <button class="btn" @click="copyHtml">
-          {{ copied ? '已复制 ✓' : '复制富文本 HTML' }}
+        <button class="btn" :disabled="exporting" @click="copyHtml">
+          {{ copied ? '已复制 ✓' : exporting ? '渲染中…' : '复制富文本 HTML' }}
         </button>
         <button class="btn" @click="emit('close')">取消</button>
-        <button class="btn btn--primary" @click="doPublish">开始发布</button>
+        <button class="btn btn--primary" :disabled="exporting" @click="doPublish">
+          {{ exporting ? '渲染中…' : '开始发布' }}
+        </button>
       </div>
       <p class="tip">
         自动填入标题、正文、作者、摘要，并按所选封面设置后，会在公众号页面停下；请确认无误后点击"发布"。若自动填入失败，可点"复制富文本 HTML"手动粘贴。

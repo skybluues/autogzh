@@ -11,6 +11,7 @@ import ArticleList from './components/ArticleList.vue'
 import type { MessageType } from '@/shared/messages'
 import { useArticleStore } from '@/editor/stores/article'
 import { useLocalFsStore } from '@/editor/stores/localfs'
+import { scrollElFrom, useSyncScroll } from './lib/sync-scroll'
 
 const showSettings = ref(false)
 const showPublish = ref(false)
@@ -22,6 +23,10 @@ const accountName = ref<string | undefined>(undefined)
 
 const article = useArticleStore()
 const localFs = useLocalFsStore()
+
+const markdownPaneRef = ref<{ scrollEl?: HTMLElement | null } | null>(null)
+const previewPaneRef = ref<{ scrollEl?: HTMLElement | null } | null>(null)
+useSyncScroll(scrollElFrom(markdownPaneRef), scrollElFrom(previewPaneRef))
 
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -44,7 +49,7 @@ onMounted(() => {
   chrome.runtime?.onMessage?.addListener(onMessage)
   void article.init().then(() => void localFs.init())
   watch(
-    () => [article.content, article.markerImages] as const,
+    () => [article.content, article.assets, article.aiImages] as const,
     () => scheduleAutoSave(),
     { deep: true },
   )
@@ -81,9 +86,9 @@ function onSaveLocal(): void {
     />
     <div class="layout__main">
       <div class="layout__split">
-        <MarkdownPane />
+        <MarkdownPane ref="markdownPaneRef" />
         <div class="layout__divider" />
-        <PreviewPane />
+        <PreviewPane ref="previewPaneRef" />
       </div>
       <StatusBar :connected="connected" :account-name="accountName" />
     </div>

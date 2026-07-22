@@ -128,7 +128,8 @@ export const useLocalFsStore = defineStore('localfs', () => {
         handle,
         article.title,
         article.content,
-        article.markerImages,
+        article.assets,
+        article.aiImages,
       )
       saveState.value = 'idle'
       lastSavedAt.value = Date.now()

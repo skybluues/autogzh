@@ -96,3 +96,43 @@
 .gzh-ai-img:hover .gzh-ai-img__regen {
   opacity: 1;
 }
+.gzh-ai-img--missing {
+  min-height: 120px;
+  border: 1px dashed #d1d5db;
+  border-radius: 6px;
+  background: #f9fafb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.gzh-ai-img--missing img {
+  display: none;
+}
+.gzh-ai-img--missing::before {
+  content: attr(data-asset);
+  color: #9ca3af;
+  font-size: 13px;
+}
+
+/* Mermaid host — diagram itself is painted inside an open Shadow DOM so
+   article theme letter-spacing/font rules cannot widen labels past Mermaid's
+   measured sizes (that mismatch was clipping the last glyph). */
+.gzh-mermaid {
+  display: block;
+  margin: 20px 0;
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  overflow-x: auto;
+  min-height: 48px;
+}
+.gzh-mermaid:not([data-fitted="1"]):not(.gzh-mermaid--error)::before {
+  content: 'Mermaid 渲染中…';
+  color: #9ca3af;
+  font-size: 13px;
+}
+.gzh-mermaid--error {
+  border-color: #fecaca;
+  background: #fef2f2;
+}

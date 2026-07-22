@@ -3,13 +3,13 @@
 // The user picks a directory once with showDirectoryPicker(); the handle is
 // persisted in IndexedDB so subsequent sessions can reuse it (after a one-time
 // permission re-prompt). For an article titled "HelloWorld" we create a
-// subfolder named "HelloWorld" and write both "HelloWorld.md" (with
-// [此处配图] markers replaced by ![](1.jpg), ![](2.jpg), ...) and the image
-// files inside that same subfolder.
+// subfolder named "HelloWorld" and write both "HelloWorld.md" and image files
+// (![](1.jpg) locals + generated AI images) inside that same subfolder.
+
+import { AI_MARKER_RE, extFromDataUrl, sanitizeAssetBaseName, uniqueAssetFileName } from './image-markers'
 
 const DB_NAME = 'autogzh-fs'
 const STORE_NAME = 'handles'
-const MARKER_RE = /\[此处配图(?:[：:]([^\]]*))?\]/g
 
 export interface SaveResult {
   dirName: string
@@ -156,41 +156,52 @@ export function sanitizeName(name: string): string {
 }
 
 /** Derive an image file extension from a dataURL's mime type. */
-function extFromDataUrl(dataUrl: string): string {
-  const m = /^data:(image\/[a-zA-Z0-9.+-]+)/i.exec(dataUrl)
-  if (!m) return 'jpg'
-  const sub = m[1].toLowerCase()
-  if (sub.includes('png')) return 'png'
-  if (sub.includes('webp')) return 'webp'
-  if (sub.includes('gif')) return 'gif'
-  if (sub.includes('bmp')) return 'bmp'
-  return 'jpg'
-}
+export { extFromDataUrl }
 
-/** Build markdown with generated-image markers replaced by `![](<n>.<ext>)`,
- *  where `<n>` is the 1-based image index and the image files live alongside
- *  the .md (same folder). Returns the markdown plus the list of
- *  { index, fileName } for images that need to be written. */
+/**
+ * Build save-ready markdown:
+ * - keep existing local `![…](name.ext)` refs
+ * - replace filled `[AI配图](prompt)` with `![prompt](name.ext)` using display name (max 20 chars)
+ * Returns files that need to be written beside the .md.
+ */
 export function buildLocalMarkdown(
   content: string,
-  markerImages: Record<number, string>,
+  assets: Record<string, string>,
+  aiImages: Record<number, string>,
 ): {
   markdown: string
-  images: Array<{ index: number; fileName: string }>
+  images: Array<{ fileName: string; dataUrl: string }>
 } {
-  const images: Array<{ index: number; fileName: string }> = []
-  let markerIdx = 0
-  let imgNo = 0
-  const markdown = content.replace(MARKER_RE, (full) => {
-    const i = markerIdx++
-    const dataUrl = markerImages[i]
+  const images: Array<{ fileName: string; dataUrl: string }> = []
+  const written = new Set<string>()
+
+  // Local assets referenced in content.
+  for (const [fileName, dataUrl] of Object.entries(assets)) {
+    if (!dataUrl) continue
+    if (!content.includes(`](${fileName})`)) continue
+    images.push({ fileName, dataUrl })
+    written.add(fileName)
+  }
+
+  let aiIdx = 0
+  const used = new Set<string>([
+    ...Object.keys(assets),
+    ...[...content.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map((m) => m[1]),
+    ...written,
+  ])
+  const markdown = content.replace(AI_MARKER_RE, (full, prompt: string) => {
+    const i = aiIdx++
+    const dataUrl = aiImages[i]
     if (!dataUrl) return full
-    imgNo += 1
     const ext = extFromDataUrl(dataUrl)
-    const fileName = `${imgNo}.${ext}`
-    images.push({ index: i, fileName })
-    return `![AI配图](${fileName})`
+    const label = (prompt ?? '').trim() || 'AI配图'
+    const base = sanitizeAssetBaseName(label)
+    const fileName = uniqueAssetFileName(base, ext, used)
+    used.add(fileName)
+    images.push({ fileName, dataUrl })
+    return `![${label}](${fileName})`
   })
+
   return { markdown, images }
 }
 
@@ -198,21 +209,18 @@ export async function saveArticle(
   dir: FileSystemDirectoryHandle,
   title: string,
   content: string,
-  markerImages: Record<number, string>,
+  assets: Record<string, string>,
+  aiImages: Record<number, string>,
 ): Promise<SaveResult> {
   const safe = sanitizeName(title)
-  // Per-article subfolder named after the title; the .md and images live
-  // together inside it: <dir>/<safe>/<safe>.md, <dir>/<safe>/1.jpg, ...
   const subDir = await dir.getDirectoryHandle(safe, { create: true })
 
-  const { markdown, images } = buildLocalMarkdown(content, markerImages)
+  const { markdown, images } = buildLocalMarkdown(content, assets, aiImages)
   const mdBlob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
   const mdName = `${safe}.md`
   await writeFile(subDir, mdName, mdBlob)
 
-  for (const { index, fileName } of images) {
-    const dataUrl = markerImages[index]
-    if (!dataUrl) continue
+  for (const { fileName, dataUrl } of images) {
     const blob = await dataUrlToBlob(dataUrl)
     await writeFile(subDir, fileName, blob)
   }

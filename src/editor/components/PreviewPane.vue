@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useArticleStore } from '@/editor/stores/article'
 import { useSettingsStore } from '@/editor/stores/settings'
 import { renderMarkdown } from '@/editor/lib/render'
+import { renderMermaidBlocks } from '@/editor/lib/mermaid'
+import { applyScrollRatio, ratioOf } from '@/editor/lib/textarea-caret'
 
 const article = useArticleStore()
 const settings = useSettingsStore()
@@ -10,32 +12,77 @@ const settings = useSettingsStore()
 const previewHtml = computed(() => renderMarkdown(article.content).html)
 
 const paperRef = ref<HTMLElement | null>(null)
+const scrollRef = ref<HTMLElement | null>(null)
+const replaceInput = ref<HTMLInputElement | null>(null)
+const replaceAssetName = ref<string | null>(null)
+let mermaidTimer: ReturnType<typeof setTimeout> | null = null
+let mermaidGen = 0
+
+defineExpose({
+  get scrollEl() {
+    return scrollRef.value
+  },
+})
+
+function hydrateLocalImages(): void {
+  const root = paperRef.value
+  if (!root) return
+  root.querySelectorAll<HTMLImageElement>('img.gzh-local-img[data-asset]').forEach((img) => {
+    if (img.closest('.gzh-ai-img')) return
+    const name = img.dataset.asset ?? ''
+    const dataUrl = article.assets[name]
+    const wrapper = document.createElement('div')
+    wrapper.className = 'gzh-ai-img'
+    wrapper.dataset.source = 'local'
+    wrapper.dataset.asset = name
+    const imgEl = document.createElement('img')
+    imgEl.alt = img.alt || '本地图片'
+    if (dataUrl) {
+      imgEl.src = dataUrl
+    } else {
+      imgEl.alt = `缺少文件 ${name}`
+      wrapper.classList.add('gzh-ai-img--missing')
+    }
+    const badge = document.createElement('span')
+    badge.className = 'gzh-ai-img__badge'
+    badge.textContent = '本地'
+    const action = document.createElement('button')
+    action.className = 'gzh-ai-img__regen'
+    action.dataset.action = 'replace-local'
+    action.dataset.asset = name
+    action.textContent = '更换'
+    wrapper.append(imgEl, badge, action)
+    img.replaceWith(wrapper)
+  })
+}
 
 function hydrateMarkers(): void {
   const root = paperRef.value
   if (!root) return
+  hydrateLocalImages()
   const markers = Array.from(root.querySelectorAll<HTMLElement>('.gzh-img-marker'))
   markers.forEach((el, idx) => {
     el.dataset.index = String(idx)
     const prompt = decodeURIComponent(el.dataset.prompt ?? '')
-    const img = article.markerImages[idx]
-    const status = article.markerStatus[idx]
+    const img = article.aiImages[idx]
+    const status = article.aiStatus[idx]
     if (img) {
       const wrapper = document.createElement('div')
       wrapper.className = 'gzh-ai-img'
       wrapper.dataset.index = String(idx)
+      wrapper.dataset.source = 'ai'
       const imgEl = document.createElement('img')
       imgEl.src = img
-      imgEl.alt = 'AI 配图'
+      imgEl.alt = prompt ? `AI 配图：${prompt}` : 'AI 配图'
       const badge = document.createElement('span')
       badge.className = 'gzh-ai-img__badge'
       badge.textContent = 'AI生成'
-      const regen = document.createElement('button')
-      regen.className = 'gzh-ai-img__regen'
-      regen.dataset.action = 'regen'
-      regen.dataset.index = String(idx)
-      regen.textContent = '换一张'
-      wrapper.append(imgEl, badge, regen)
+      const action = document.createElement('button')
+      action.className = 'gzh-ai-img__regen'
+      action.dataset.index = String(idx)
+      action.dataset.action = 'regen'
+      action.textContent = '换一张'
+      wrapper.append(imgEl, badge, action)
       el.replaceWith(wrapper)
     } else if (status === 'loading') {
       el.classList.add('gzh-img-marker--loading')
@@ -43,14 +90,14 @@ function hydrateMarkers(): void {
         '<span class="gzh-img-marker__icon">⏳</span><span class="gzh-img-marker__text">正在生成配图…</span>'
     } else if (status === 'error') {
       el.classList.add('gzh-img-marker--error')
-      const msg = article.markerError[idx] ?? '生成失败'
+      const msg = article.aiError[idx] ?? '生成失败'
       el.innerHTML =
         '<span class="gzh-img-marker__icon">⚠️</span><span class="gzh-img-marker__text">点击重试：' +
         msg +
         '</span>'
     } else {
       el.classList.remove('gzh-img-marker--loading', 'gzh-img-marker--error')
-      const label = prompt ? '配图：' + prompt : '点击生成配图'
+      const label = prompt ? 'AI 配图：' + prompt : '点击生成 AI 配图'
       el.innerHTML =
         '<span class="gzh-img-marker__icon">🖼️</span><span class="gzh-img-marker__text">' +
         label +
@@ -59,21 +106,61 @@ function hydrateMarkers(): void {
   })
 }
 
-async function rerender(): Promise<void> {
-  await nextTick()
-  hydrateMarkers()
+function syncPreviewToMarkdown(): void {
+  const sc = scrollRef.value
+  const md = document.querySelector<HTMLTextAreaElement>('.markdown-pane__textarea')
+  if (!sc || !md) return
+  applyScrollRatio(sc, ratioOf(md))
 }
 
-watch(previewHtml, rerender, { immediate: true })
-watch(() => article.markerImages, rerender, { deep: true })
-watch(() => article.markerStatus, rerender, { deep: true })
-watch(() => article.markerError, rerender, { deep: true })
+function scheduleMermaid(): void {
+  const gen = ++mermaidGen
+  if (mermaidTimer) clearTimeout(mermaidTimer)
+  mermaidTimer = setTimeout(() => {
+    void (async () => {
+      if (gen !== mermaidGen) return
+      const root = paperRef.value
+      if (!root) return
+      await renderMermaidBlocks(root)
+      // Follow editor after height changes; don't keep a stale absolute scrollTop.
+      syncPreviewToMarkdown()
+    })()
+  }, 320)
+}
+
+async function rerenderContent(): Promise<void> {
+  await nextTick()
+  // Always reset — hydrate mutates DOM (replaces markers with <img>), so
+  // relying on v-html alone can leave stale images after markers are deleted.
+  const root = paperRef.value
+  if (root) root.innerHTML = previewHtml.value
+  hydrateMarkers()
+  // Match markdown (which pins to the insertion caret), not the old preview offset.
+  syncPreviewToMarkdown()
+  scheduleMermaid()
+}
+
+async function rerenderMarkers(): Promise<void> {
+  await nextTick()
+  const root = paperRef.value
+  if (root) root.innerHTML = previewHtml.value
+  hydrateMarkers()
+  syncPreviewToMarkdown()
+  scheduleMermaid()
+}
+
+watch(previewHtml, rerenderContent, { immediate: true, flush: 'post' })
+watch(() => article.aiImages, rerenderMarkers, { deep: true, flush: 'post' })
+watch(() => article.aiStatus, rerenderMarkers, { deep: true, flush: 'post' })
+watch(() => article.aiError, rerenderMarkers, { deep: true, flush: 'post' })
+watch(() => article.assets, rerenderMarkers, { deep: true, flush: 'post' })
+
+onUnmounted(() => {
+  if (mermaidTimer) clearTimeout(mermaidTimer)
+  mermaidGen++
+})
 
 function promptFor(index: number): string {
-  const root = paperRef.value
-  if (!root) return ''
-  // Re-render fresh markers to read prompt by index (images may have
-  // replaced them in the live DOM).
   const tmp = document.createElement('div')
   tmp.innerHTML = previewHtml.value
   const el = tmp.querySelectorAll<HTMLElement>('.gzh-img-marker')[index]
@@ -81,24 +168,62 @@ function promptFor(index: number): string {
 }
 
 async function onGenerate(index: number): Promise<void> {
-  if (article.markerStatus[index] === 'loading') return
+  if (article.aiStatus[index] === 'loading') return
   const prompt = promptFor(index)
   await article.generateForMarker(index, prompt, settings.snapshot())
 }
 
 function onRegen(index: number): void {
   const prompt = promptFor(index)
-  article.clearMarker(index)
+  article.clearAiImage(index)
   void article.generateForMarker(index, prompt, settings.snapshot())
+}
+
+function onReplaceLocal(asset: string): void {
+  replaceAssetName.value = asset
+  replaceInput.value?.click()
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error ?? new Error('读取图片失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
+async function onReplaceFile(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  const name = replaceAssetName.value
+  replaceAssetName.value = null
+  if (!file || !name) {
+    input.value = ''
+    return
+  }
+  try {
+    const dataUrl = await readAsDataUrl(file)
+    article.setAsset(name, dataUrl)
+  } catch {
+    // ignore read errors
+  } finally {
+    input.value = ''
+  }
 }
 
 function onClick(e: MouseEvent): void {
   const target = e.target as HTMLElement
+  const replaceBtn = target.closest<HTMLElement>('[data-action="replace-local"]')
+  if (replaceBtn) {
+    e.stopPropagation()
+    onReplaceLocal(replaceBtn.dataset.asset ?? '')
+    return
+  }
   const regenBtn = target.closest<HTMLElement>('[data-action="regen"]')
   if (regenBtn) {
     e.stopPropagation()
-    const idx = Number(regenBtn.dataset.index)
-    onRegen(idx)
+    onRegen(Number(regenBtn.dataset.index))
     return
   }
   const marker = target.closest<HTMLElement>('.gzh-img-marker')
@@ -114,7 +239,7 @@ function onClick(e: MouseEvent): void {
       <span>预览</span>
       <span class="preview-pane__theme">主题：{{ settings.themeId }}</span>
     </div>
-    <div class="preview-pane__scroll">
+    <div ref="scrollRef" class="preview-pane__scroll">
       <div
         ref="paperRef"
         class="preview-pane__paper"
@@ -123,6 +248,13 @@ function onClick(e: MouseEvent): void {
         v-html="previewHtml"
       />
     </div>
+    <input
+      ref="replaceInput"
+      type="file"
+      accept="image/*"
+      hidden
+      @change="onReplaceFile"
+    />
   </section>
 </template>
 
@@ -153,6 +285,9 @@ function onClick(e: MouseEvent): void {
   padding: 24px;
   display: flex;
   justify-content: center;
+  /* Don't stretch the paper to the viewport height — that clips the
+     white background when article content is taller than the pane. */
+  align-items: flex-start;
 }
 .preview-pane__paper {
   width: 100%;
@@ -161,5 +296,6 @@ function onClick(e: MouseEvent): void {
   border-radius: var(--radius);
   padding: 32px 40px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  box-sizing: border-box;
 }
 </style>

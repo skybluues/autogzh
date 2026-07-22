@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useArticleStore } from '@/editor/stores/article'
 
 const article = useArticleStore()
+const textareaRef = ref<HTMLTextAreaElement | null>(null)
 
 const value = computed({
   get: () => article.content,
@@ -12,6 +13,12 @@ const value = computed({
 function onInput(e: Event): void {
   article.setContent((e.target as HTMLTextAreaElement).value)
 }
+
+defineExpose({
+  get scrollEl() {
+    return textareaRef.value
+  },
+})
 </script>
 
 <template>
@@ -20,6 +27,7 @@ function onInput(e: Event): void {
       <span>Markdown</span>
     </div>
     <textarea
+      ref="textareaRef"
       class="markdown-pane__textarea"
       :value="value"
       spellcheck="false"

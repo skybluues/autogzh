@@ -1,6 +1,6 @@
 {
   "name": "autogzh",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "公众号渲染发布助手 - Markdown 编辑、公众号样式渲染、AI 配图、一键发布",
   "type": "module",
@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "markdown-it": "^14.1.0",
+    "mermaid": "^11.16.0",
     "pinia": "^2.2.6",
     "vue": "^3.5.13"
   },
